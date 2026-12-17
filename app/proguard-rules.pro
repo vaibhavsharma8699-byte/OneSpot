@@ -1,0 +1,3 @@
+-keep class com.onespot.launcher.ShizukuShellService { *; }
+-keep interface com.onespot.launcher.IShizukuShellService { *; }
+-keep class com.onespot.launcher.IShizukuShellService$Stub { *; }

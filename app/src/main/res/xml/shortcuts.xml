@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="onespot_settings"
+        android:shortcutLongLabel="@string/shortcut_settings_long"
+        android:shortcutShortLabel="@string/shortcut_settings_short">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetClass="com.onespot.launcher.SettingsActivity"
+            android:targetPackage="com.onespot.launcher">
+            <extra
+                android:name="force_settings"
+                android:value="true" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="onespot_search"
+        android:shortcutLongLabel="@string/shortcut_search_long"
+        android:shortcutShortLabel="@string/shortcut_search_short">
+        <intent
+            android:action="com.onespot.launcher.ACTION_SPOTLIGHT"
+            android:targetClass="com.onespot.launcher.SpotlightActivity"
+            android:targetPackage="com.onespot.launcher" />
+    </shortcut>
+</shortcuts>

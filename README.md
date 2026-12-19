@@ -16,7 +16,15 @@
   - **Tap:** Places a call immediately via `TelecomManager.placeCall` / Shizuku (supports lockscreen calling).
   - **Long-press:** Opens a quick action sheet for **Call on WhatsApp**, **Message on WhatsApp**, or **Text via Google Messages**.
 - **On-Device File & Photo Indexing:** Searches up to 5,000 recent local files, PDFs, downloads, videos, and photos via `MediaStore` with cached image thumbnails.
-- **Minimal Web Summaries & Images:** Typing any topic offers an in-overlay **Web Results** summary card (Wikipedia / DuckDuckGo Instant Answer API) with up to 3 thumbnail images—without leaving the lockscreen until you tap to unlock and view full Google Search results.
+- **Content-Aware Search Prompts:**
+  - Searching an uninstalled app prompts **Install on Play Store** (with real Play Store icon), alongside smartly ranked **YouTube** (channel/video queries) and **Google Maps** (addresses/places) prompts.
+  - Searching a phone number offers both **Direct Call** and **Save to Contacts**.
+- **Built-in QR Scanner & Voice Search:**
+  - Compact **Voice Typing** and **QR Scanner** (`CameraX` + offline `ZXing`) buttons directly on the search bar.
+  - Scanning a **UPI Payment QR** automatically prompts unlock and opens **Samsung Wallet** (or **Google Pay** / UPI app fallback) with the UPI ID pre-filled, ready to enter the amount.
+  - Scanning a **Wi-Fi QR** saves/connects via Android's Wi-Fi suggestion dialog; URL QRs open inside the sandboxed browser.
+- **Lockscreen-Safe Web Browsing (`Summary` + Sandboxed `WebView`):**
+  - Displays an instant summary + up to 3 thumbnail images, plus a **Browse** tab with a cookie-isolated, file-access-disabled `WebView` so you can click links and view images safely on the lockscreen before unlocking to open externally.
 - **Stateful One UI Quick Toggles:** Single-tile live switches (*Dark Mode*, *120Hz Smooth*, *Extra Dim*, *Eye Comfort*, *Power Saving*, *Wi-Fi*, *Bluetooth*, *Auto-Rotate*, *Do Not Disturb*) that reflect live system state and light up when enabled.
 - **Lockscreen Safe Mode & PIN Prompt:**
   - Dedicated **App Drawer Settings Hub** (`SettingsActivity`) to configure every lockscreen permission and appearance preference.
@@ -40,6 +48,7 @@ app/src/main/java/com/onespot/launcher/
 ├── AppShortcutManager.kt       # Curated deep-links + installed APK shortcut XML parser
 ├── ContactActionHelper.kt      # WhatsApp VoIP/chat & Google Messages intent launcher
 ├── WebSearchClient.kt          # Lightweight HTTPS summary & thumbnail fetcher
+├── QrActionHelper.kt           # Offline ZXing QR decoder + UPI (Samsung Wallet/GPay) & Wi-Fi parser
 ├── ShizukuBridge.kt            # Shizuku UserService binder & persistent grants
 ├── ShizukuShellService.kt      # AIDL shell service (UID 2000)
 └── OneSpotPrefs.kt             # SharedPreferences wrapper
@@ -57,7 +66,8 @@ OneSpot contains **zero analytics, zero ads, zero tracking SDKs, and zero backgr
 | `CALL_PHONE` | Place calls directly (including via `TelecomManager` on lockscreen when enabled). |
 | `QUERY_ALL_PACKAGES` | List installed launcher apps and parse their static app shortcuts. |
 | `MANAGE_EXTERNAL_STORAGE` / `READ_MEDIA_*` | Optional; indexes local documents, downloads, photos, and videos on-device. |
-| `INTERNET` | Only invoked when you tap a **Web Results** row to fetch a public summary & thumbnails. |
+| `INTERNET` | Only invoked when you tap **Web Results** or browse inside the sandboxed web card. |
+| `CAMERA` | Only activated when you tap the QR Scanner icon on the search bar (100% on-device decoding). |
 | `WRITE_SECURE_SETTINGS` / `WRITE_SETTINGS` | Optional; granted via Shizuku so display/power/rotation toggles work without Shizuku running. |
 
 ---

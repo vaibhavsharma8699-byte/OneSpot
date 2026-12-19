@@ -11,6 +11,7 @@ import com.onespot.launcher.databinding.ItemGridAppBinding
 import com.onespot.launcher.databinding.ItemGridContactBinding
 import com.onespot.launcher.databinding.ItemGridFileBinding
 import com.onespot.launcher.databinding.ItemInstantAnswerBinding
+import com.onespot.launcher.databinding.ItemPlatformPromptBinding
 import com.onespot.launcher.databinding.ItemSectionHeaderBinding
 import com.onespot.launcher.databinding.ItemWebQueryBinding
 import kotlinx.coroutines.CoroutineScope
@@ -31,9 +32,11 @@ class ResultAdapter(
         const val TYPE_INSTANT = 4
         const val TYPE_WEB = 5
         const val TYPE_FILE = 6
+        const val TYPE_PLATFORM = 7
     }
 
     private val thumbScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val appIconCache = HashMap<String, android.graphics.drawable.Drawable?>()
 
     var surfaceStyle: SurfaceStyle = SurfaceStyle.LIQUID_GLASS
 
@@ -55,6 +58,7 @@ class ResultAdapter(
     class InstantVH(val b: ItemInstantAnswerBinding) : RecyclerView.ViewHolder(b.root)
     class WebVH(val b: ItemWebQueryBinding) : RecyclerView.ViewHolder(b.root)
     class FileVH(val b: ItemGridFileBinding) : RecyclerView.ViewHolder(b.root)
+    class PlatformVH(val b: ItemPlatformPromptBinding) : RecyclerView.ViewHolder(b.root)
 
     override fun getItemViewType(position: Int): Int = when (getItem(position)) {
         is SearchItem.SectionHeader -> TYPE_HEADER
@@ -64,6 +68,7 @@ class ResultAdapter(
         is SearchItem.InstantAnswer -> TYPE_INSTANT
         is SearchItem.WebQueryItem -> TYPE_WEB
         is SearchItem.FileItem -> TYPE_FILE
+        is SearchItem.PlatformPrompt -> TYPE_PLATFORM
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
@@ -75,6 +80,7 @@ class ResultAdapter(
             TYPE_ACTION -> ActionVH(ItemGridActionBinding.inflate(inflater, parent, false))
             TYPE_WEB -> WebVH(ItemWebQueryBinding.inflate(inflater, parent, false))
             TYPE_FILE -> FileVH(ItemGridFileBinding.inflate(inflater, parent, false))
+            TYPE_PLATFORM -> PlatformVH(ItemPlatformPromptBinding.inflate(inflater, parent, false))
             else -> InstantVH(ItemInstantAnswerBinding.inflate(inflater, parent, false))
         }
     }
@@ -205,6 +211,40 @@ class ResultAdapter(
                     onLongClick(item)
                     true
                 }
+            }
+            is SearchItem.PlatformPrompt -> {
+                val b = (holder as PlatformVH).b
+                b.platformTileRoot.setBackgroundResource(tileBg)
+                b.tvPlatformTitle.text = item.title
+                b.tvPlatformSub.text = item.subtitle
+                b.tvPlatformBadge.text = item.badge
+
+                val (pkg, fallbackRes) = when (item.kind) {
+                    SearchPlatformKind.PLAY_STORE -> "com.android.vending" to R.drawable.ic_play_store
+                    SearchPlatformKind.YOUTUBE -> "com.google.android.youtube" to R.drawable.ic_youtube
+                    SearchPlatformKind.MAPS -> "com.google.android.apps.maps" to R.drawable.ic_maps
+                    SearchPlatformKind.SAVE_CONTACT -> "com.samsung.android.app.contacts" to R.drawable.ic_call
+                }
+
+                val pm = b.root.context.packageManager
+                val iconDrawable = appIconCache.getOrPut(pkg) {
+                    runCatching { pm.getApplicationIcon(pkg) }.getOrNull()
+                }
+                if (iconDrawable != null) {
+                    b.ivPlatformIcon.setPadding(0, 0, 0, 0)
+                    b.ivPlatformIcon.clearColorFilter()
+                    b.ivPlatformIcon.background = null
+                    b.ivPlatformIcon.setImageDrawable(iconDrawable)
+                } else {
+                    val pad = (7 * b.root.resources.displayMetrics.density).toInt()
+                    b.ivPlatformIcon.setPadding(pad, pad, pad, pad)
+                    b.ivPlatformIcon.setBackgroundResource(R.drawable.bg_gradient_squircle)
+                    b.ivPlatformIcon.setColorFilter(Color.WHITE)
+                    b.ivPlatformIcon.setImageResource(fallbackRes)
+                }
+
+                b.root.setOnClickListener { onClick(item) }
+                b.root.setOnLongClickListener { false }
             }
         }
     }

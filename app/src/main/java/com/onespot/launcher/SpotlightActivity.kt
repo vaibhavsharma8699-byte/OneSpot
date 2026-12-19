@@ -3,6 +3,7 @@ package com.onespot.launcher
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -12,7 +13,9 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.ContactsContract
 import android.provider.Settings
+import android.speech.RecognizerIntent
 import android.telecom.TelecomManager
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
@@ -22,11 +25,21 @@ import android.view.WindowManager
 import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -42,6 +55,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import rikka.shizuku.Shizuku
 import java.net.URLEncoder
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class SpotlightActivity : AppCompatActivity() {
 
@@ -53,6 +69,13 @@ class SpotlightActivity : AppCompatActivity() {
     private var webFetchJob: Job? = null
     private var shortcutsJob: Job? = null
     private var activeWebUrl: String? = null
+    private var currentWebQuery: String = ""
+
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var activeCamera: Camera? = null
+    private var torchEnabled = false
+    private val qrHandled = AtomicBoolean(false)
+    private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
     private val fluidEase = PathInterpolator(0.22f, 1f, 0.36f, 1f)
 
@@ -86,6 +109,33 @@ class SpotlightActivity : AppCompatActivity() {
         }
     }
 
+    private val cameraPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            openQrScanner()
+        } else {
+            Toast.makeText(this, "Camera permission is required to scan QR codes", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val voiceLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == RESULT_OK) {
+            val spoken = res.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotEmpty()) {
+                b.etSearch.setText(spoken)
+                b.etSearch.setSelection(spoken.length)
+                refreshResults(spoken)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -102,6 +152,7 @@ class SpotlightActivity : AppCompatActivity() {
         b = ActivitySpotlightBinding.inflate(layoutInflater)
         setContentView(b.root)
 
+        setupSandboxedWebView()
         applySurfaceTheme()
 
         val density = resources.displayMetrics.density
@@ -123,9 +174,16 @@ class SpotlightActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    b.qrScannerCard.visibility == View.VISIBLE -> closeQrScanner()
                     b.contactActionsCard.visibility == View.VISIBLE -> hideContactSheet()
                     b.appShortcutsCard.visibility == View.VISIBLE -> hideShortcutsCard()
-                    b.webSummaryCard.visibility == View.VISIBLE -> hideWebCard()
+                    b.webSummaryCard.visibility == View.VISIBLE -> {
+                        if (b.webBrowserPane.visibility == View.VISIBLE && b.webView.canGoBack()) {
+                            b.webView.goBack()
+                        } else {
+                            hideWebCard()
+                        }
+                    }
                     else -> dismissSmoothly()
                 }
             }
@@ -164,6 +222,7 @@ class SpotlightActivity : AppCompatActivity() {
 
         val handleOutsideTap = {
             when {
+                b.qrScannerCard.visibility == View.VISIBLE -> closeQrScanner()
                 b.contactActionsCard.visibility == View.VISIBLE -> hideContactSheet()
                 b.appShortcutsCard.visibility == View.VISIBLE -> hideShortcutsCard()
                 b.webSummaryCard.visibility == View.VISIBLE -> hideWebCard()
@@ -174,21 +233,69 @@ class SpotlightActivity : AppCompatActivity() {
         b.rootScrim.setOnClickListener { handleOutsideTap() }
 
         b.btnCloseWeb.setOnClickListener { hideWebCard() }
-        b.btnCloseShortcuts.setOnClickListener { hideShortcutsCard() }
-        b.btnCloseContactSheet.setOnClickListener { hideContactSheet() }
+        b.btnWebBack.setOnClickListener {
+            if (b.webView.canGoBack()) {
+                b.webView.goBack()
+            } else {
+                showWebTab(liveWeb = false)
+            }
+        }
+        b.tabWebSummary.setOnClickListener { showWebTab(liveWeb = false) }
+        b.tabWebLive.setOnClickListener {
+            showWebTab(liveWeb = true)
+            val url = activeWebUrl ?: "https://www.google.com/search?q=${URLEncoder.encode(currentWebQuery, "UTF-8")}"
+            if (b.webView.url.isNullOrBlank()) {
+                b.webView.loadUrl(url)
+            }
+        }
+        b.btnWebBrowseInApp.setOnClickListener {
+            showWebTab(liveWeb = true)
+            val url = activeWebUrl ?: "https://www.google.com/search?q=${URLEncoder.encode(currentWebQuery, "UTF-8")}"
+            b.webView.loadUrl(url)
+        }
 
         b.btnWebOpenFull.setOnClickListener {
-            val url = activeWebUrl ?: return@setOnClickListener
+            val url = b.webView.url?.takeIf { b.webBrowserPane.visibility == View.VISIBLE }
+                ?: activeWebUrl
+                ?: return@setOnClickListener
             launchAfterUnlockIfNeeded {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 finish()
             }
         }
 
+        b.btnCloseQr.setOnClickListener { closeQrScanner() }
+        b.btnQrTorch.setOnClickListener {
+            torchEnabled = !torchEnabled
+            activeCamera?.cameraControl?.enableTorch(torchEnabled)
+            b.btnQrTorch.setBackgroundResource(
+                if (torchEnabled) R.drawable.bg_gradient_cyan_violet else R.drawable.bg_midnight_pill_inactive
+            )
+        }
+
+        b.btnCloseShortcuts.setOnClickListener { hideShortcutsCard() }
+        b.btnCloseContactSheet.setOnClickListener { hideContactSheet() }
+
         b.btnClear.setOnClickListener {
             hideOverlays()
             b.etSearch.setText("")
             b.etSearch.requestFocus()
+        }
+
+        b.btnVoice.setOnClickListener {
+            b.root.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            launchAfterUnlockIfNeeded { launchVoiceSearch() }
+        }
+
+        b.btnQrScan.setOnClickListener {
+            b.root.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                == PackageManager.PERMISSION_GRANTED
+            ) {
+                openQrScanner()
+            } else {
+                cameraPermLauncher.launch(Manifest.permission.CAMERA)
+            }
         }
 
         b.btnSettings.setOnClickListener {
@@ -229,6 +336,61 @@ class SpotlightActivity : AppCompatActivity() {
         animateEntrance()
     }
 
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setupSandboxedWebView() {
+        b.webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            setSupportMultipleWindows(false)
+            builtInZoomControls = true
+            displayZoomControls = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+        }
+        b.webView.setBackgroundColor(Color.parseColor("#0F1528"))
+        b.webView.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                b.webProgress.progress = newProgress
+                b.webProgress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+            }
+
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                if (!title.isNullOrBlank() && b.webBrowserPane.visibility == View.VISIBLE) {
+                    b.tvWebTitle.text = title
+                }
+            }
+        }
+        b.webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val url = request?.url?.toString().orEmpty()
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    return false // Load inside our sandboxed lockscreen WebView
+                }
+                if (!isLocked) {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                } else {
+                    Toast.makeText(
+                        this@SpotlightActivity,
+                        "Unlock phone to open external links",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                return true
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                b.btnWebBack.visibility =
+                    if (b.webBrowserPane.visibility == View.VISIBLE && b.webView.canGoBack()) {
+                        View.VISIBLE
+                    } else {
+                        View.GONE
+                    }
+            }
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -263,6 +425,11 @@ class SpotlightActivity : AppCompatActivity() {
         refreshResults(b.etSearch.text?.toString().orEmpty())
     }
 
+    override fun onPause() {
+        super.onPause()
+        stopCamera()
+    }
+
     private fun setupGridLayoutManager() {
         currentAppCols = OneSpotPrefs.getAppColumns(this)
         val totalSpan = if (currentAppCols == 5) 10 else 4
@@ -275,7 +442,8 @@ class SpotlightActivity : AppCompatActivity() {
                         ResultAdapter.TYPE_APP -> if (currentAppCols == 5) 2 else 1
                         ResultAdapter.TYPE_CONTACT,
                         ResultAdapter.TYPE_ACTION,
-                        ResultAdapter.TYPE_FILE -> totalSpan / 2
+                        ResultAdapter.TYPE_FILE,
+                        ResultAdapter.TYPE_PLATFORM -> totalSpan / 2
                         else -> totalSpan
                     }
                 }
@@ -296,6 +464,8 @@ class SpotlightActivity : AppCompatActivity() {
         }
         b.btnSettings.visibility = if (isLocked) View.GONE else View.VISIBLE
 
+        CookieManager.getInstance().setAcceptCookie(!isLocked)
+
         val crossBlurEnabled = try {
             windowManager.isCrossWindowBlurEnabled
         } catch (_: Throwable) {
@@ -313,6 +483,7 @@ class SpotlightActivity : AppCompatActivity() {
             b.rootScrim.setBackgroundColor(Color.parseColor("#CC070912"))
             b.rvResults.setBackgroundResource(R.drawable.bg_midnight_sheet_solid)
             b.webSummaryCard.setBackgroundResource(R.drawable.bg_midnight_sheet_solid)
+            b.qrScannerCard.setBackgroundResource(R.drawable.bg_midnight_sheet_solid)
             b.appShortcutsCard.setBackgroundResource(R.drawable.bg_midnight_sheet_solid)
             b.contactActionsCard.setBackgroundResource(R.drawable.bg_midnight_sheet_solid)
             b.searchPill.setBackgroundResource(R.drawable.bg_solid_pill)
@@ -327,6 +498,7 @@ class SpotlightActivity : AppCompatActivity() {
             b.rootScrim.setBackgroundColor(Color.parseColor(scrimColor))
             b.rvResults.setBackgroundResource(R.drawable.bg_midnight_sheet_glass)
             b.webSummaryCard.setBackgroundResource(R.drawable.bg_midnight_sheet_glass)
+            b.qrScannerCard.setBackgroundResource(R.drawable.bg_midnight_sheet_glass)
             b.appShortcutsCard.setBackgroundResource(R.drawable.bg_midnight_sheet_glass)
             b.contactActionsCard.setBackgroundResource(R.drawable.bg_midnight_sheet_glass)
             b.searchPill.setBackgroundResource(R.drawable.bg_glass_pill)
@@ -397,6 +569,7 @@ class SpotlightActivity : AppCompatActivity() {
     }
 
     private fun dismissSmoothly() {
+        stopCamera()
         b.resultsContainer.animate()
             .translationY(120f)
             .scaleX(0.94f)
@@ -508,7 +681,8 @@ class SpotlightActivity : AppCompatActivity() {
         adapter.submitList(items)
         if (b.webSummaryCard.visibility != View.VISIBLE &&
             b.appShortcutsCard.visibility != View.VISIBLE &&
-            b.contactActionsCard.visibility != View.VISIBLE
+            b.contactActionsCard.visibility != View.VISIBLE &&
+            b.qrScannerCard.visibility != View.VISIBLE
         ) {
             b.rvResults.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
         }
@@ -517,23 +691,193 @@ class SpotlightActivity : AppCompatActivity() {
     private fun hideOverlays() {
         webFetchJob?.cancel()
         shortcutsJob?.cancel()
+        stopCamera()
         b.webSummaryCard.visibility = View.GONE
+        b.qrScannerCard.visibility = View.GONE
         b.appShortcutsCard.visibility = View.GONE
         b.contactActionsCard.visibility = View.GONE
         b.rvResults.visibility = if (adapter.currentList.isEmpty()) View.GONE else View.VISIBLE
     }
 
-    private fun openWebSummary(query: String) {
+    private fun launchVoiceSearch() {
+        val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search OneSpot")
+        }
+        try {
+            voiceLauncher.launch(speechIntent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "No voice input service installed", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openQrScanner() {
         webFetchJob?.cancel()
         shortcutsJob?.cancel()
         b.rvResults.visibility = View.GONE
+        b.webSummaryCard.visibility = View.GONE
         b.appShortcutsCard.visibility = View.GONE
         b.contactActionsCard.visibility = View.GONE
+        b.qrScannerCard.visibility = View.VISIBLE
+        b.qrScannerCard.alpha = 0f
+        b.qrScannerCard.translationY = 48f
+        b.qrScannerCard.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(fluidEase).start()
+
+        WindowInsetsControllerCompat(window, b.etSearch).hide(WindowInsetsCompat.Type.ime())
+        qrHandled.set(false)
+        torchEnabled = false
+        b.btnQrTorch.setBackgroundResource(R.drawable.bg_midnight_pill_inactive)
+
+        val providerFuture = ProcessCameraProvider.getInstance(this)
+        providerFuture.addListener({
+            try {
+                val provider = providerFuture.get()
+                cameraProvider = provider
+                val preview = Preview.Builder().build().also {
+                    it.surfaceProvider = b.qrPreviewView.surfaceProvider
+                }
+                val analysis = ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+                    .also { analyzer ->
+                        analyzer.setAnalyzer(cameraExecutor) { imageProxy ->
+                            try {
+                                if (!qrHandled.get()) {
+                                    val decoded = QrActionHelper.decodeFromImageProxy(imageProxy)
+                                    if (!decoded.isNullOrEmpty() && qrHandled.compareAndSet(false, true)) {
+                                        runOnUiThread { onQrDecoded(decoded) }
+                                    }
+                                }
+                            } finally {
+                                imageProxy.close()
+                            }
+                        }
+                    }
+                provider.unbindAll()
+                activeCamera = provider.bindToLifecycle(
+                    this,
+                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    preview,
+                    analysis
+                )
+            } catch (e: Throwable) {
+                Toast.makeText(this, "Could not start camera: ${e.message}", Toast.LENGTH_SHORT).show()
+                closeQrScanner()
+            }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun stopCamera() {
+        torchEnabled = false
+        activeCamera = null
+        runCatching { cameraProvider?.unbindAll() }
+    }
+
+    private fun closeQrScanner() {
+        stopCamera()
+        b.qrScannerCard.visibility = View.GONE
+        b.rvResults.visibility = if (adapter.currentList.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun onQrDecoded(rawText: String) {
+        b.root.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        closeQrScanner()
+
+        when (val payload = QrActionHelper.parse(rawText)) {
+            is QrPayload.UpiPayment -> {
+                val payee = payload.payeeName.ifEmpty { payload.vpa }.ifEmpty { "Merchant" }
+                Toast.makeText(
+                    this,
+                    if (isLocked) "Unlock to pay $payee" else "Opening payment for $payee",
+                    Toast.LENGTH_SHORT
+                ).show()
+                launchAfterUnlockIfNeeded {
+                    val launchedVia = QrActionHelper.launchUpiPayment(this, payload)
+                    if (launchedVia != null) {
+                        finish()
+                    } else {
+                        Toast.makeText(this, "No UPI payment app found", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            is QrPayload.WifiConfig -> {
+                Toast.makeText(this, "Wi-Fi: ${payload.ssid} (password copied)", Toast.LENGTH_SHORT).show()
+                launchAfterUnlockIfNeeded {
+                    if (QrActionHelper.launchWifiSave(this, payload)) {
+                        finish()
+                    }
+                }
+            }
+            is QrPayload.WebUrl -> {
+                openWebUrlInSandbox(payload.url)
+            }
+            is QrPayload.PhoneDial -> {
+                placeCall(payload.number)
+            }
+            is QrPayload.PlainText -> {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Scanned QR", payload.text))
+                b.etSearch.setText(payload.text)
+                b.etSearch.setSelection(payload.text.length)
+                Toast.makeText(this, "Copied scanned QR text", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun showWebTab(liveWeb: Boolean) {
+        if (liveWeb) {
+            b.webSummaryPane.visibility = View.GONE
+            b.webBrowserPane.visibility = View.VISIBLE
+            b.tabWebSummary.setBackgroundResource(R.drawable.bg_midnight_pill_inactive)
+            b.tabWebLive.setBackgroundResource(R.drawable.bg_gradient_cyan_violet)
+            b.btnWebBack.visibility = if (b.webView.canGoBack()) View.VISIBLE else View.GONE
+        } else {
+            b.webBrowserPane.visibility = View.GONE
+            b.webSummaryPane.visibility = View.VISIBLE
+            b.tabWebSummary.setBackgroundResource(R.drawable.bg_gradient_cyan_violet)
+            b.tabWebLive.setBackgroundResource(R.drawable.bg_midnight_pill_inactive)
+            b.btnWebBack.visibility = View.GONE
+        }
+    }
+
+    private fun openWebUrlInSandbox(url: String) {
+        webFetchJob?.cancel()
+        shortcutsJob?.cancel()
+        stopCamera()
+        b.rvResults.visibility = View.GONE
+        b.appShortcutsCard.visibility = View.GONE
+        b.contactActionsCard.visibility = View.GONE
+        b.qrScannerCard.visibility = View.GONE
         b.webSummaryCard.visibility = View.VISIBLE
         b.webSummaryCard.alpha = 0f
         b.webSummaryCard.translationY = 48f
         b.webSummaryCard.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(fluidEase).start()
 
+        currentWebQuery = url
+        activeWebUrl = url
+        b.tvWebTitle.text = Uri.parse(url).host ?: "Web"
+        b.btnWebOpenFull.text = if (isLocked) "Unlock to Open in Browser" else "Open in External Browser"
+        WindowInsetsControllerCompat(window, b.etSearch).hide(WindowInsetsCompat.Type.ime())
+        showWebTab(liveWeb = true)
+        b.webView.loadUrl(url)
+    }
+
+    private fun openWebSummary(query: String) {
+        webFetchJob?.cancel()
+        shortcutsJob?.cancel()
+        stopCamera()
+        b.rvResults.visibility = View.GONE
+        b.appShortcutsCard.visibility = View.GONE
+        b.contactActionsCard.visibility = View.GONE
+        b.qrScannerCard.visibility = View.GONE
+        b.webSummaryCard.visibility = View.VISIBLE
+        b.webSummaryCard.alpha = 0f
+        b.webSummaryCard.translationY = 48f
+        b.webSummaryCard.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(fluidEase).start()
+
+        currentWebQuery = query
+        showWebTab(liveWeb = false)
+        b.webView.loadUrl("about:blank")
         b.tvWebTitle.text = query
         b.tvWebSummary.text = "Fetching summary & images..."
         b.webImagesRow.visibility = View.GONE
@@ -541,9 +885,9 @@ class SpotlightActivity : AppCompatActivity() {
         b.ivWebImg2.visibility = View.GONE
         b.ivWebImg3.visibility = View.GONE
 
-        val fallbackUrl = "https://www.google.com/search?q=${URLEncoder.encode(query, "UTF-8")}"
-        activeWebUrl = fallbackUrl
-        b.btnWebOpenFull.text = if (isLocked) "Unlock to Open Full Results" else "Open Full Results"
+        val googleUrl = "https://www.google.com/search?q=${URLEncoder.encode(query, "UTF-8")}"
+        activeWebUrl = googleUrl
+        b.btnWebOpenFull.text = if (isLocked) "Unlock to Open in Browser" else "Open in External Browser"
 
         WindowInsetsControllerCompat(window, b.etSearch).hide(WindowInsetsCompat.Type.ime())
 
@@ -551,8 +895,10 @@ class SpotlightActivity : AppCompatActivity() {
             val result = WebSearchClient.fetchSummary(query)
             if (result == null) {
                 b.tvWebTitle.text = query
-                b.tvWebSummary.text = "No instant summary found. Tap below to view full web results."
-                activeWebUrl = fallbackUrl
+                activeWebUrl = googleUrl
+                // Automatically switch to live sandboxed WebView when no instant summary exists
+                showWebTab(liveWeb = true)
+                b.webView.loadUrl(googleUrl)
             } else {
                 b.tvWebTitle.text = result.title
                 b.tvWebSummary.text = result.summary
@@ -577,6 +923,7 @@ class SpotlightActivity : AppCompatActivity() {
 
     private fun hideWebCard() {
         webFetchJob?.cancel()
+        b.webView.stopLoading()
         b.webSummaryCard.visibility = View.GONE
         b.rvResults.visibility = if (adapter.currentList.isEmpty()) View.GONE else View.VISIBLE
     }
@@ -584,9 +931,11 @@ class SpotlightActivity : AppCompatActivity() {
     private fun openAppShortcutsSheet(item: SearchItem.AppItem) {
         shortcutsJob?.cancel()
         webFetchJob?.cancel()
+        stopCamera()
         b.rvResults.visibility = View.GONE
         b.webSummaryCard.visibility = View.GONE
         b.contactActionsCard.visibility = View.GONE
+        b.qrScannerCard.visibility = View.GONE
         b.appShortcutsCard.visibility = View.VISIBLE
         b.appShortcutsCard.alpha = 0f
         b.appShortcutsCard.translationY = 48f
@@ -678,9 +1027,11 @@ class SpotlightActivity : AppCompatActivity() {
     private fun openContactActionsSheet(item: SearchItem.ContactItem) {
         webFetchJob?.cancel()
         shortcutsJob?.cancel()
+        stopCamera()
         b.rvResults.visibility = View.GONE
         b.webSummaryCard.visibility = View.GONE
         b.appShortcutsCard.visibility = View.GONE
+        b.qrScannerCard.visibility = View.GONE
         b.contactActionsCard.visibility = View.VISIBLE
         b.contactActionsCard.alpha = 0f
         b.contactActionsCard.translationY = 48f
@@ -733,6 +1084,70 @@ class SpotlightActivity : AppCompatActivity() {
     private fun hideContactSheet() {
         b.contactActionsCard.visibility = View.GONE
         b.rvResults.visibility = if (adapter.currentList.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun openPlatformPrompt(item: SearchItem.PlatformPrompt) {
+        val encoded = URLEncoder.encode(item.payload, "UTF-8")
+        launchAfterUnlockIfNeeded {
+            when (item.kind) {
+                SearchPlatformKind.PLAY_STORE -> {
+                    val marketIntent = Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("market://search?q=$encoded&c=apps")
+                    ).setPackage("com.android.vending")
+                    val webFallback = Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://play.google.com/store/search?q=$encoded&c=apps")
+                    )
+                    tryLaunchWithFallback(marketIntent, webFallback)
+                }
+                SearchPlatformKind.YOUTUBE -> {
+                    val ytIntent = Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://www.youtube.com/results?search_query=$encoded")
+                    ).setPackage("com.google.android.youtube")
+                    val webFallback = Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://www.youtube.com/results?search_query=$encoded")
+                    )
+                    tryLaunchWithFallback(ytIntent, webFallback)
+                }
+                SearchPlatformKind.MAPS -> {
+                    val mapsIntent = Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("geo:0,0?q=$encoded")
+                    ).setPackage("com.google.android.apps.maps")
+                    val webFallback = Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://www.google.com/maps/search/?api=1&query=$encoded")
+                    )
+                    tryLaunchWithFallback(mapsIntent, webFallback)
+                }
+                SearchPlatformKind.SAVE_CONTACT -> {
+                    val insertIntent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
+                        type = ContactsContract.RawContacts.CONTENT_TYPE
+                        putExtra(ContactsContract.Intents.Insert.PHONE, item.payload)
+                    }
+                    tryLaunchWithFallback(insertIntent, null)
+                }
+            }
+        }
+    }
+
+    private fun tryLaunchWithFallback(primary: Intent, fallback: Intent?) {
+        primary.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(primary)
+            finish()
+        } catch (_: Throwable) {
+            if (fallback != null) {
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching {
+                    startActivity(fallback)
+                    finish()
+                }
+            }
+        }
     }
 
     private fun openFile(file: IndexedFile) {
@@ -788,7 +1203,6 @@ class SpotlightActivity : AppCompatActivity() {
         ) == PackageManager.PERMISSION_GRANTED
 
         if (hasCallPerm) {
-            // Try TelecomManager.placeCall directly first (works even when locked without Shizuku)
             try {
                 val tm = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
                 if (tm != null) {
@@ -799,7 +1213,6 @@ class SpotlightActivity : AppCompatActivity() {
             } catch (_: Throwable) {
             }
 
-            // Fallback to Intent.ACTION_CALL directly
             try {
                 startActivity(
                     Intent(Intent.ACTION_CALL, Uri.parse("tel:$sanitized")).apply {
@@ -812,7 +1225,6 @@ class SpotlightActivity : AppCompatActivity() {
             }
         }
 
-        // Last resort if CALL_PHONE is missing or blocked
         launchAfterUnlockIfNeeded {
             startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$sanitized")))
             finish()
@@ -865,6 +1277,9 @@ class SpotlightActivity : AppCompatActivity() {
             is SearchItem.FileItem -> {
                 openFile(item.file)
             }
+            is SearchItem.PlatformPrompt -> {
+                openPlatformPrompt(item)
+            }
         }
     }
 
@@ -885,6 +1300,11 @@ class SpotlightActivity : AppCompatActivity() {
     override fun onDestroy() {
         webFetchJob?.cancel()
         shortcutsJob?.cancel()
+        stopCamera()
+        cameraExecutor.shutdown()
+        if (::b.isInitialized) {
+            b.webView.destroy()
+        }
         try {
             Shizuku.removeBinderReceivedListener(shizukuBinderReceivedListener)
             Shizuku.removeBinderDeadListener(shizukuBinderDeadListener)

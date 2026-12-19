@@ -18,6 +18,13 @@ import java.text.DecimalFormat
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.pow
 
+enum class SearchPlatformKind {
+    PLAY_STORE,
+    YOUTUBE,
+    MAPS,
+    SAVE_CONTACT
+}
+
 sealed class SearchItem(val id: String, val title: String, val subtitle: String, val score: Int) {
     class SectionHeader(val label: String) :
         SearchItem("hdr_$label", label, "", 0)
@@ -61,6 +68,15 @@ sealed class SearchItem(val id: String, val title: String, val subtitle: String,
         val file: IndexedFile,
         score: Int = 0
     ) : SearchItem("file_${file.id}", file.name, file.formattedMeta, score)
+
+    class PlatformPrompt(
+        val kind: SearchPlatformKind,
+        title: String,
+        subtitle: String,
+        val payload: String,
+        val badge: String,
+        score: Int = 0
+    ) : SearchItem("plat_${kind.name}_$payload", title, subtitle, score)
 }
 
 private data class ActionSpec(
@@ -352,20 +368,30 @@ object SearchEngine {
         } else emptyList()
 
         val instantItems = mutableListOf<SearchItem.InstantAnswer>()
+        val platformPrompts = mutableListOf<SearchItem.PlatformPrompt>()
         if (!isLocked || allowLockCalc) {
             evalQuickUtility(q)?.let { instantItems.add(it) }
         }
-        if (!isLocked || allowLockDial) {
-            val digitsOnly = q.replace(Regex("[\\s-]"), "")
-            if (digitsOnly.matches(Regex("^[+*#0-9]{3,16}$"))) {
-                instantItems.add(
-                    SearchItem.InstantAnswer(
-                        expression = "Direct Call",
-                        result = "Call $q",
-                        dialNumber = digitsOnly
-                    )
+        val digitsOnly = q.replace(Regex("[\\s-]"), "")
+        val isPureNumber = digitsOnly.matches(Regex("^[+*#0-9]+$"))
+        if ((!isLocked || allowLockDial) && digitsOnly.matches(Regex("^[+*#0-9]{3,16}$"))) {
+            instantItems.add(
+                SearchItem.InstantAnswer(
+                    expression = "Direct Call",
+                    result = "Call $q",
+                    dialNumber = digitsOnly
                 )
-            }
+            )
+            platformPrompts.add(
+                SearchItem.PlatformPrompt(
+                    kind = SearchPlatformKind.SAVE_CONTACT,
+                    title = "Save to Contacts",
+                    subtitle = q,
+                    payload = digitsOnly,
+                    badge = "SAVE",
+                    score = 850
+                )
+            )
         }
 
         val out = mutableListOf<SearchItem>()
@@ -388,13 +414,77 @@ object SearchEngine {
         if (instantItems.isNotEmpty()) {
             out.addAll(instantItems)
         }
-        val isPureNumber = q.replace(Regex("[\\s-]"), "").matches(Regex("^[+*#0-9]+$"))
+
+        if (q.length >= 2 && !isPureNumber && evalQuickUtility(q) == null) {
+            val rankedPlatforms = buildPlatformPrompts(q, appsEmpty = apps.isEmpty())
+            platformPrompts.addAll(rankedPlatforms)
+        }
+
+        if (platformPrompts.isNotEmpty()) {
+            out.add(
+                SearchItem.SectionHeader(
+                    if (isPureNumber) "NUMBER ACTIONS" else "SEARCH ON"
+                )
+            )
+            out.addAll(platformPrompts)
+        }
+
         val webAllowed = !isLocked || allowLockWeb
         if (webAllowed && q.length >= 2 && !isPureNumber) {
             out.add(SearchItem.SectionHeader("WEB RESULTS"))
             out.add(SearchItem.WebQueryItem(q))
         }
         return out
+    }
+
+    private fun buildPlatformPrompts(query: String, appsEmpty: Boolean): List<SearchItem.PlatformPrompt> {
+        val lower = query.lowercase()
+        val addressHints = listOf(
+            "road", "rd", "street", "st ", "avenue", "ave", "lane", "sector", "phase",
+            "block", "nagar", "colony", "market", "mall", "airport", "station",
+            "hospital", "hotel", "cafe", "restaurant", "near", "nearby", "directions", "pin"
+        )
+        val videoHints = listOf(
+            "channel", "video", "podcast", "song", "music", "lyrics", "trailer",
+            "episode", "review", "vlog", "shorts", "tutorial", "reaction", "live", "yt"
+        )
+
+        val looksAddress = addressHints.any { lower.contains(it) } ||
+            Regex("""\b\d{5,6}\b""").containsMatchIn(lower) ||
+            Regex("""^\d+\s+[a-z]{3,}""").containsMatchIn(lower)
+
+        val looksVideo = lower.startsWith("@") || videoHints.any { lower.contains(it) }
+
+        val playScore = if (appsEmpty) 320 else 140
+        val mapsScore = if (looksAddress) 340 else 130
+        val ytScore = if (looksVideo) 340 else 135
+
+        return listOf(
+            SearchItem.PlatformPrompt(
+                kind = SearchPlatformKind.PLAY_STORE,
+                title = if (appsEmpty) "Install \"$query\"" else "Play Store",
+                subtitle = "Search Google Play Store",
+                payload = query,
+                badge = "GET",
+                score = playScore
+            ),
+            SearchItem.PlatformPrompt(
+                kind = SearchPlatformKind.YOUTUBE,
+                title = "YouTube",
+                subtitle = "Search videos & channels",
+                payload = query,
+                badge = "WATCH",
+                score = ytScore
+            ),
+            SearchItem.PlatformPrompt(
+                kind = SearchPlatformKind.MAPS,
+                title = "Google Maps",
+                subtitle = "Find place or address",
+                payload = query,
+                badge = "GO",
+                score = mapsScore
+            )
+        ).sortedByDescending { it.score }
     }
 
     private fun fuzzyScore(target: String, query: String): Int {

@@ -34,7 +34,7 @@
                 android:paddingTop="6dp"
                 android:paddingBottom="10dp" />
 
-            <!-- Minimal iPhone Spotlight-style Web Summary & Images Card -->
+            <!-- Rich Lockscreen-Safe Web Summary + Sandboxed WebView Card -->
             <LinearLayout
                 android:id="@+id/webSummaryCard"
                 android:layout_width="match_parent"
@@ -45,14 +45,28 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:orientation="vertical"
-                android:padding="18dp"
+                android:padding="16dp"
                 android:visibility="gone">
 
+                <!-- Header Bar -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/btnWebBack"
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_midnight_pill_inactive"
+                        android:gravity="center"
+                        android:text="‹"
+                        android:textColor="#FFFFFF"
+                        android:textSize="18sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
 
                     <TextView
                         android:id="@+id/tvWebTitle"
@@ -62,89 +76,258 @@
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:textColor="#FFFFFF"
-                        android:textSize="18sp"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tabWebSummary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:layout_marginStart="6dp"
+                        android:background="@drawable/bg_gradient_cyan_violet"
+                        android:gravity="center"
+                        android:paddingHorizontal="10dp"
+                        android:text="Summary"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tabWebLive"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:layout_marginStart="4dp"
+                        android:background="@drawable/bg_midnight_pill_inactive"
+                        android:gravity="center"
+                        android:paddingHorizontal="10dp"
+                        android:text="Browse"
+                        android:textColor="#C9D6EE"
+                        android:textSize="11sp"
                         android:textStyle="bold" />
 
                     <ImageView
                         android:id="@+id/btnCloseWeb"
-                        android:layout_width="30dp"
-                        android:layout_height="30dp"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp"
+                        android:layout_marginStart="6dp"
                         android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="Close web summary"
+                        android:contentDescription="Close web browser"
                         android:padding="6dp"
                         android:src="@drawable/ic_close"
                         app:tint="#9AA8C7" />
                 </LinearLayout>
 
-                <!-- Up to 3 clean rounded thumbnails -->
+                <!-- Pane 1: Minimal Instant Summary + Thumbnails -->
                 <LinearLayout
-                    android:id="@+id/webImagesRow"
-                    android:layout_width="match_parent"
-                    android:layout_height="88dp"
-                    android:layout_marginTop="12dp"
-                    android:orientation="horizontal"
-                    android:visibility="gone">
-
-                    <ImageView
-                        android:id="@+id/ivWebImg1"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_marginEnd="4dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_midnight_inner_tile"
-                        android:clipToOutline="true"
-                        android:contentDescription="Result image 1"
-                        android:scaleType="centerCrop"
-                        android:visibility="gone" />
-
-                    <ImageView
-                        android:id="@+id/ivWebImg2"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_marginHorizontal="4dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_midnight_inner_tile"
-                        android:clipToOutline="true"
-                        android:contentDescription="Result image 2"
-                        android:scaleType="centerCrop"
-                        android:visibility="gone" />
-
-                    <ImageView
-                        android:id="@+id/ivWebImg3"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_marginStart="4dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_midnight_inner_tile"
-                        android:clipToOutline="true"
-                        android:contentDescription="Result image 3"
-                        android:scaleType="centerCrop"
-                        android:visibility="gone" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/tvWebSummary"
+                    android:id="@+id/webSummaryPane"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:ellipsize="end"
-                    android:lineSpacingExtra="3dp"
-                    android:maxLines="4"
-                    android:textColor="#CED9EE"
-                    android:textSize="13.5sp" />
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:id="@+id/webImagesRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="88dp"
+                        android:layout_marginTop="12dp"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
+
+                        <ImageView
+                            android:id="@+id/ivWebImg1"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_marginEnd="4dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_midnight_inner_tile"
+                            android:clipToOutline="true"
+                            android:contentDescription="Result image 1"
+                            android:scaleType="centerCrop"
+                            android:visibility="gone" />
+
+                        <ImageView
+                            android:id="@+id/ivWebImg2"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_marginHorizontal="4dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_midnight_inner_tile"
+                            android:clipToOutline="true"
+                            android:contentDescription="Result image 2"
+                            android:scaleType="centerCrop"
+                            android:visibility="gone" />
+
+                        <ImageView
+                            android:id="@+id/ivWebImg3"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_midnight_inner_tile"
+                            android:clipToOutline="true"
+                            android:contentDescription="Result image 3"
+                            android:scaleType="centerCrop"
+                            android:visibility="gone" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvWebSummary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:ellipsize="end"
+                        android:lineSpacingExtra="3dp"
+                        android:maxLines="5"
+                        android:textColor="#CED9EE"
+                        android:textSize="13.5sp" />
+
+                    <TextView
+                        android:id="@+id/btnWebBrowseInApp"
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/bg_midnight_inner_tile"
+                        android:foreground="?attr/selectableItemBackground"
+                        android:gravity="center"
+                        android:text="Browse Links &amp; Images Here"
+                        android:textColor="#24C8FF"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Pane 2: Sandboxed Live WebView -->
+                <LinearLayout
+                    android:id="@+id/webBrowserPane"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <ProgressBar
+                        android:id="@+id/webProgress"
+                        style="?android:attr/progressBarStyleHorizontal"
+                        android:layout_width="match_parent"
+                        android:layout_height="3dp"
+                        android:max="100"
+                        android:progressTint="#24C8FF"
+                        android:visibility="gone" />
+
+                    <WebView
+                        android:id="@+id/webView"
+                        android:layout_width="match_parent"
+                        android:layout_height="350dp"
+                        android:background="@drawable/bg_midnight_inner_tile"
+                        android:clipToOutline="true" />
+                </LinearLayout>
 
                 <TextView
                     android:id="@+id/btnWebOpenFull"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginTop="14dp"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="10dp"
                     android:background="@drawable/bg_gradient_cyan_violet"
                     android:foreground="?attr/selectableItemBackground"
                     android:gravity="center"
-                    android:text="Open Full Results"
+                    android:text="Open in External Browser"
                     android:textColor="#FFFFFF"
                     android:textSize="13sp"
                     android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Built-in QR Code Scanner Sheet -->
+            <LinearLayout
+                android:id="@+id/qrScannerCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom"
+                android:layout_marginBottom="10dp"
+                android:background="@drawable/bg_midnight_sheet_glass"
+                android:clickable="true"
+                android:focusable="true"
+                android:orientation="vertical"
+                android:padding="16dp"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:layout_width="28dp"
+                        android:layout_height="28dp"
+                        android:background="@drawable/bg_gradient_squircle"
+                        android:contentDescription="QR Scanner"
+                        android:padding="6dp"
+                        android:src="@drawable/ic_qr"
+                        app:tint="#FFFFFF" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Scan QR Code"
+                            android:textColor="#FFFFFF"
+                            android:textSize="15.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="UPI (Samsung Wallet / GPay), Wi-Fi, or Links"
+                            android:textColor="#8A99B8"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/btnQrTorch"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_midnight_pill_inactive"
+                        android:gravity="center"
+                        android:paddingHorizontal="10dp"
+                        android:text="Flash"
+                        android:textColor="#DCE6FA"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <ImageView
+                        android:id="@+id/btnCloseQr"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="Close QR scanner"
+                        android:padding="6dp"
+                        android:src="@drawable/ic_close"
+                        app:tint="#9AA8C7" />
+                </LinearLayout>
+
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="270dp"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_midnight_inner_tile"
+                    android:clipToOutline="true">
+
+                    <androidx.camera.view.PreviewView
+                        android:id="@+id/qrPreviewView"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent" />
+
+                    <View
+                        android:layout_width="180dp"
+                        android:layout_height="180dp"
+                        android:layout_gravity="center"
+                        android:background="@drawable/bg_action_tile_on" />
+                </FrameLayout>
             </LinearLayout>
 
             <!-- App Shortcuts Long-Press Frosted Sheet -->
@@ -455,8 +638,8 @@
             android:background="@drawable/bg_glass_pill"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="18dp"
-            android:paddingEnd="12dp">
+            android:paddingStart="16dp"
+            android:paddingEnd="10dp">
 
             <ImageView
                 android:layout_width="20dp"
@@ -469,36 +652,58 @@
                 android:id="@+id/etSearch"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_marginStart="12dp"
+                android:layout_marginStart="10dp"
                 android:layout_weight="1"
                 android:background="@null"
-                android:hint="Search apps, call, 120hz, web..."
+                android:hint="Search apps, web, files..."
                 android:imeOptions="actionSearch"
                 android:inputType="textNoSuggestions"
                 android:maxLines="1"
                 android:textColor="#FFFFFF"
                 android:textColorHint="#80FFFFFF"
-                android:textSize="16sp" />
+                android:textSize="15.5sp" />
 
             <ImageView
                 android:id="@+id/btnClear"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Clear search"
-                android:padding="7dp"
+                android:padding="6dp"
                 android:src="@drawable/ic_close"
                 android:visibility="gone"
                 app:tint="#99FFFFFF" />
 
             <ImageView
+                android:id="@+id/btnVoice"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="2dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Voice search"
+                android:padding="6dp"
+                android:src="@drawable/ic_mic"
+                app:tint="#24C8FF" />
+
+            <ImageView
+                android:id="@+id/btnQrScan"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="2dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Scan QR code"
+                android:padding="6dp"
+                android:src="@drawable/ic_qr"
+                app:tint="#C27BFF" />
+
+            <ImageView
                 android:id="@+id/btnSettings"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
                 android:layout_marginStart="2dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="OneSpot Settings"
-                android:padding="7dp"
+                android:padding="6dp"
                 android:src="@drawable/ic_settings"
                 app:tint="#99FFFFFF" />
         </LinearLayout>
